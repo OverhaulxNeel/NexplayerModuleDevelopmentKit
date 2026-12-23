@@ -107,11 +107,11 @@ elif [ -f "$KIT_DIR/nexmodule-api/src/main/java/neel/nex/player/modules/host/Mod
   API_SRC="$KIT_DIR/nexmodule-api/src/main/java/neel/nex/player/modules/host"
   echo "api: kit contract sources (read-only) $API_SRC"
   javac -encoding UTF-8 -cp "$ANDROID_JAR" -d "$WORK/classes" \
-    "$API_SRC/ModuleHost.java" "$API_SRC/NexModule.java" "${SOURCES[@]}"
+    "$API_SRC/ModuleHost.java" "$API_SRC"/NexModule*.java "${SOURCES[@]}"
 elif [ -f "$HOST_DIR/ModuleHost.java" ] && [ -f "$HOST_DIR/NexModule.java" ]; then
   echo "api: host contract sources (read-only) $HOST_DIR"
   javac -encoding UTF-8 -cp "$ANDROID_JAR" -d "$WORK/classes" \
-    "$HOST_DIR/ModuleHost.java" "$HOST_DIR/NexModule.java" "${SOURCES[@]}"
+    "$HOST_DIR/ModuleHost.java" "$HOST_DIR"/NexModule*.java "${SOURCES[@]}"
 else
   echo "no nexmodule-api jar/sources and no host contract at $HOST_DIR" >&2
   echo "set NEXMODULE_API_JAR or NEX_HOST_CONTRACT_DIR" >&2; exit 1

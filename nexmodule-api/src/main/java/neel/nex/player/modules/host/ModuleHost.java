@@ -365,4 +365,239 @@ public interface ModuleHost {
     /** Show the biometric prompt; callback on the main thread. */
     void authenticateBiometric(Activity activity, String title, String subtitle,
                                BiometricCallback callback);
+
+    // ---- feature switches (5.1, additive; declare "minHost") ----
+    /** Told when the user flips one of the module's feature
+     *  switches. Called on the main thread. */
+    interface FeatureEvents {
+        void onFeatureToggled(String featureId, boolean enabled);
+    }
+    /** Whether the user has this feature on. The manifest's
+     *  "features" list gives the ids and defaults; an id the manifest
+     *  doesn't declare is always off. The host shows the switches
+     *  (Modules page, Features pill) and stores the state; it is
+     *  wiped when the module is deleted. */
+    boolean featureEnabled(Context context, String featureId);
+    /** One listener per module; null unregisters. */
+    void registerFeatureEvents(FeatureEvents events);
+
+    // ---- video player (5.1, additive; declare "minHost") ----
+    // These act only on the player screen (the Activity passed to
+    // NexModulePlayerControls callbacks) and return false/-1
+    // anywhere else.
+    /** Brightness of the player window only, 0..1; a negative value
+     *  goes back to the system brightness. The system setting is
+     *  never changed, and closing the player ends it. */
+    boolean playerSetBrightness(Activity player, float level);
+    /** Current player-window brightness 0..1 (the system level when
+     *  the window follows it), or -1 if unknown. */
+    float playerBrightness(Activity player);
+    /** Short message in the player's centre chip ("☀ 62 %"). */
+    boolean playerShowChip(Activity player, String text);
+    /** Level kinds for playerShowLevel. */
+    String LEVEL_BRIGHTNESS = "brightness", LEVEL_VOLUME = "volume";
+    /** Small level bar that fills from the bottom, with the kind's
+     *  icon and a percentage: brightness on the left edge, volume on
+     *  the right. Hides itself shortly after the last call. level is
+     *  0..1. False for an unknown kind or off the player screen. */
+    boolean playerShowLevel(Activity player, String kind, float level);
+    /** Lock or unlock the player's controls: while locked, taps,
+     *  pinches, double-tap seeks and module swipes do nothing, and a
+     *  tap shows the host's unlock button. */
+    boolean playerSetInputLocked(Activity player, boolean locked);
+    boolean playerInputLocked(Activity player);
+
+    /** Playback events. Needs "player-events" in the manifest's
+     *  permissions (shown on the install warning). URIs never carry a
+     *  login, query or fragment: an SMB file arrives as
+     *  smb://host/share/path. Called on the main thread; positions at
+     *  most once a second. */
+    interface PlayerEvents {
+        void onStart(String uri, String title, long durationMs);
+        void onPosition(long posMs);
+        /** completed = the file played to its end. */
+        void onStop(long posMs, boolean completed);
+    }
+    /** Optional: the PlayerEvents object a module registers may also
+     *  implement this to get the player screen when a file starts, e.g.
+     *  to attach a subtitle it saved for that file. Same permission,
+     *  thread and sanitized URI as onStart; called right after it. */
+    interface PlayerScreenEvents {
+        void onPlayerScreenStart(Activity player, String uri, String title);
+    }
+    /** 5.1: the module object itself may implement this to hear that
+     *  the app opened (each time Home or the launcher is created), only
+     *  while Modules are on; may come several times a day, so keep
+     *  your own once-a-day / in-flight guard. Called on the main thread: do network
+     *  or disk work on your own thread. Carries no data, so it needs no
+     *  permission. */
+    interface AppEvents {
+        void onAppStart(android.content.Context app);
+    }
+    /** 5.1: ask for the user's attention (true) or drop the request
+     *  (false): a red dot on the Modules tab and on this module's card.
+     *  Scoped to this module; cleared when it is deleted. False when
+     *  context is null. */
+    boolean setAttention(android.content.Context context, boolean on);
+    /** 5.1: hand an update of NexPlayer ITSELF to Android's installer.
+     *  Needs "app-update" in the manifest's permissions. The file must
+     *  be inside new File(activity.getFilesDir(), "updates") and must be
+     *  this app's package signed with this app's key; any other APK is
+     *  refused. Returns null once the system installer opens, else a
+     *  plain-words reason (also when "Install unknown apps" still has
+     *  to be allowed: Settings opens, tap Install again after). */
+    String installAppUpdate(Activity activity, java.io.File apk);
+    /** One listener per module; null unregisters. False when the
+     *  manifest lacks "player-events". */
+    boolean registerPlayerEvents(PlayerEvents events);
+    /** Seek the player, clamped to the file; false elsewhere. */
+    boolean playerSeek(Activity player, long posMs);
+    long playerPosition(Activity player);
+    /** Add a subtitle file the module wrote to its own private storage
+     *  (.srt .ass .ssa .vtt .sub, at most 5 MiB). Files outside the
+     *  app's private files folder (Context.getFilesDir) are refused. */
+    boolean playerAddSubtitle(Activity player, java.io.File file, boolean select);
+
+    /** 5.2: one track of a file, as plain data (no libVLC types).
+     *  Strings are never null ("" = unknown); numbers are 0 when
+     *  unknown or not used by this kind. No HDR field: libVLC 3 does
+     *  not report it (profile and codec are given instead). */
+    final class Track {
+        /** "video", "audio" or "subtitle". */
+        public final String kind, codec, language, description;
+        public final int profile, level, bitrate;
+        public final int width, height, frameRateNum, frameRateDen, sarNum, sarDen, orientation;
+        public final int channels, sampleRate;
+        public Track(String kind, String codec, String language, String description,
+                     int profile, int level, int bitrate,
+                     int width, int height, int frameRateNum, int frameRateDen,
+                     int sarNum, int sarDen, int orientation,
+                     int channels, int sampleRate) {
+            this.kind = nz(kind); this.codec = nz(codec);
+            this.language = nz(language); this.description = nz(description);
+            this.profile = profile; this.level = level; this.bitrate = bitrate;
+            this.width = width; this.height = height;
+            this.frameRateNum = frameRateNum; this.frameRateDen = frameRateDen;
+            this.sarNum = sarNum; this.sarDen = sarDen; this.orientation = orientation;
+            this.channels = channels; this.sampleRate = sampleRate;
+        }
+        private static String nz(String s) { return s == null ? "" : s; }
+    }
+
+    /** 5.2: what the host could read about a file. {@code container}
+     *  is "" when unknown; durationMs, sizeBytes and bitrate (bits per
+     *  second) are 0 when unknown. */
+    final class MediaDetails {
+        public final String container;
+        public final long durationMs, sizeBytes, bitrate;
+        public final java.util.List<Track> tracks;
+        public MediaDetails(String container, long durationMs, long sizeBytes, long bitrate,
+                            java.util.List<Track> tracks) {
+            this.container = container == null ? "" : container;
+            this.durationMs = durationMs; this.sizeBytes = sizeBytes; this.bitrate = bitrate;
+            this.tracks = java.util.Collections.unmodifiableList(tracks == null
+                    ? new java.util.ArrayList<>() : new java.util.ArrayList<>(tracks));
+        }
+    }
+
+    /** 5.2: result of readMediaDetails, on the main thread. Exactly one
+     *  of {@code details} and {@code error} (plain words) is non-null. */
+    interface DetailsCallback { void onDetails(MediaDetails details, String error); }
+
+    /** 5.2: read a file's details without playing it. Needs
+     *  "media-info" in the manifest's permissions. {@code uri} is a
+     *  local absolute path, or smb://host/share/path (no login) on a
+     *  server NexPlayer already knows — the host adds the login itself;
+     *  anything else is refused ("Can't read this file"). Runs off the
+     *  main thread, gives up after 10 s; one read at a time per module —
+     *  a newer call replaces an unfinished one, whose callback never
+     *  comes. */
+    void readMediaDetails(Context context, String uri, DetailsCallback callback);
+
+    /** 5.2: details of the file playing in the player, from what the
+     *  player already has (no new read). Needs "media-info"; null
+     *  elsewhere. */
+    MediaDetails playerMediaDetails(Activity player);
+
+    /** 5.2: see {@link #playerNotifyAt}. Called on the main thread. */
+    interface PositionAlarm { void onReached(Activity player, long posMs); }
+
+    /** 5.2: call {@code alarm} once when playback reaches
+     *  {@code posMs} going forward, within about 50 ms. Needs
+     *  "player-events". One alarm per module: a new call replaces the
+     *  old, a null alarm clears it. A seek past the point does not fire
+     *  it; it stays set until playback reaches it, the file stops or a
+     *  new file starts. To loop, seek inside the callback and set it
+     *  again. False outside the player or without the permission. */
+    boolean playerNotifyAt(Activity player, long posMs, PositionAlarm alarm);
+
+    /** 5.2: pause / resume through the player's own play button path
+     *  (icon, media session and resume point stay right). Need
+     *  "player-controls"; false outside the player. Already paused /
+     *  playing is a success that does nothing. */
+    boolean playerPause(Activity player);
+    boolean playerPlay(Activity player);
+    /** 5.2: needs "player-controls"; false outside the player. */
+    boolean playerIsPlaying(Activity player);
+    /** 5.2: pause and show the next (+1) or previous (-1) frame: a
+     *  precise seek of one frame duration from the video's frame rate
+     *  (1/25 s if unknown), clamped to the file. Can take a moment on
+     *  files with few keyframes. Needs "player-controls". Returns the
+     *  new position, or -1 (outside the player, no permission, or a
+     *  direction other than +1/-1). */
+    long playerStepFrame(Activity player, int direction);
+
+    /** 5.3: one UPnP media server found on the local network. {@code id}
+     *  is stable across searches and address changes (the device UDN
+     *  when the server gives one); {@code uri} lists its root folder
+     *  with {@link #lanList}. */
+    final class LanServer {
+        public final String id, name, uri;
+        public LanServer(String id, String name, String uri) {
+            this.id = id; this.name = name; this.uri = uri;
+        }
+    }
+
+    /** 5.3: results of {@link #lanStartDiscovery}, on the main thread.
+     *  onServerFound may repeat for the same id. */
+    interface LanDiscoveryListener {
+        void onServerFound(LanServer server);
+        void onServerLost(String id);
+    }
+
+    /** 5.3: a running discovery; stop() is safe to call more than once. */
+    interface LanDiscovery { void stop(); }
+
+    /** 5.3: one entry of a UPnP folder. {@code kind} is "folder",
+     *  "video", "audio" or "other" (images and anything unplayable).
+     *  {@code uri} lists a folder or plays an item. durationMs and
+     *  sizeBytes are 0 when unknown (listings don't carry them). */
+    final class LanEntry {
+        public final String name, uri, kind;
+        public final long durationMs, sizeBytes;
+        public LanEntry(String name, String uri, String kind, long durationMs, long sizeBytes) {
+            this.name = name; this.uri = uri; this.kind = kind;
+            this.durationMs = durationMs; this.sizeBytes = sizeBytes;
+        }
+    }
+
+    /** 5.3: result of {@link #lanList}, on the main thread. Exactly one
+     *  of {@code entries} and {@code error} (plain words) is non-null. */
+    interface LanListCallback { void onList(java.util.List<LanEntry> entries, String error); }
+
+    /** 5.3: starts searching the local network for UPnP / DLNA media
+     *  servers (libVLC, native: no Java HTTP). Needs "lan-media";
+     *  without it the returned handle does nothing. Runs until stop()
+     *  or the module is removed. Called on the main thread. */
+    LanDiscovery lanStartDiscovery(Context context, LanDiscoveryListener listener);
+
+    /** 5.3: lists a UPnP folder (a server's uri or a folder entry's
+     *  uri) off the main thread, giving up after 15 s. Only local
+     *  network addresses are listed. Needs "lan-media". */
+    void lanList(Context context, String uri, LanListCallback callback);
+
+    /** 5.3: asks the host to re-read this module's Network rows
+     *  (NexModuleNetworkSource.networkRows) if the Network list is on
+     *  screen; does nothing otherwise. */
+    void refreshNetworkRows();
 }

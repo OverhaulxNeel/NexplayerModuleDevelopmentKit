@@ -247,5 +247,152 @@ class NxpackTest(unittest.TestCase):
                 self.assertEqual(r.returncode, 0, f + ": " + r.stderr)
 
 
+    # ---- NexPlayer 5.1 (host versionCode 77) contract additions ----
+    FEATURES = [{"id": "brightness", "name": "Brightness swipe", "default": True},
+                {"id": "lock", "name": "Lock button"}]
+
+    def test_51_fields_accepted(self):
+        m = dict(MANIFEST, minHost=77, features=self.FEATURES,
+                 permissions=["player-controls", "player-events", "listing"],
+                 slots=["player-controls", "listing", "settings"])
+        self.assertEqual(nx.validate_manifest(m), [])
+
+    def test_51_manifest_rejections(self):
+        too_many = [{"id": "f%d" % i, "name": "F%d" % i} for i in range(17)]
+        cases = [
+            ({"features": self.FEATURES}, "minHost"),            # features need 5.1
+            ({"minHost": 0}, "minHost"),
+            ({"minHost": "77"}, "minHost"),
+            ({"minHost": 77, "features": [{"id": "Bad Id", "name": "x"}]}, "features"),
+            ({"minHost": 77, "features": [{"id": "a", "name": "x"}, {"id": "a", "name": "y"}]}, "features"),
+            ({"minHost": 77, "features": [{"id": "a"}]}, "features"),
+            ({"minHost": 77, "features": [{"id": "a", "name": "x", "default": "yes"}]}, "features"),
+            ({"minHost": 77, "features": too_many}, "features"),
+            ({"minHost": 77, "features": "brightness"}, "features"),
+        ]
+        for patch, field in cases:
+            m = dict(MANIFEST, **patch)
+            with self.assertRaises(nx.Fail, msg=repr(patch)) as cm:
+                nx.validate_manifest(m)
+            self.assertIn(field, str(cm.exception))
+
+    def test_51_contract_types_need_min_host(self):
+        dex = fake_dex(b"Lcom/example/hello/HelloModule;"
+                       b"Lneel/nex/player/modules/host/NexModulePlayerControls;")
+        old = make_pkg(os.path.join(self.tmp, "p51a"), dex=dex)
+        r = self.run_cli("validate", old)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("minHost", r.stderr)
+        ok = make_pkg(os.path.join(self.tmp, "p51b"), manifest=dict(MANIFEST, minHost=77), dex=dex)
+        r = self.run_cli("validate", ok)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_51_track_actions_type_allowed_with_min_host(self):
+        dex = fake_dex(b"Lcom/example/hello/HelloModule;"
+                       b"Lneel/nex/player/modules/host/NexModuleTrackActions;"
+                       b"Lneel/nex/player/modules/host/NexModuleTrackActions$TrackAction;")
+        r = self.run_cli("validate", make_pkg(os.path.join(self.tmp, "p51t"), dex=dex))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("minHost", r.stderr)
+        ok = make_pkg(os.path.join(self.tmp, "p51u"), manifest=dict(MANIFEST, minHost=77), dex=dex)
+        r = self.run_cli("validate", ok)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    # ---- NexPlayer 5.2 (host versionCode 78) contract additions ----
+    def test_52_permissions_known(self):
+        m = dict(MANIFEST, minHost=78, permissions=["item-actions", "media-info"])
+        self.assertEqual(nx.validate_manifest(m), [])
+
+    def test_52_item_actions_type_needs_min_host_78(self):
+        dex = fake_dex(b"Lcom/example/hello/HelloModule;"
+                       b"Lneel/nex/player/modules/host/NexModuleItemActions;"
+                       b"Lneel/nex/player/modules/host/NexModuleItemActions$ItemAction;")
+        for mh, code in ((0, 1), (77, 1), (78, 0)):
+            r = self.run_cli("validate", make_pkg(os.path.join(self.tmp, "p52i%d" % mh),
+                             manifest=dict(MANIFEST, minHost=mh) if mh else MANIFEST, dex=dex))
+            self.assertEqual(r.returncode, code, (mh, r.stderr))
+            if code:
+                self.assertIn("minHost", r.stderr)
+                self.assertIn("78", r.stderr)
+
+    def test_media_info_hook_needs_host_52(self):
+        dex = fake_dex(b"Lcom/example/hello/HelloModule;"
+                       b"Lneel/nex/player/modules/host/NexModuleMediaInfo;")
+        for mh, code in ((77, 1), (78, 0)):
+            r = self.run_cli("validate", make_pkg(os.path.join(self.tmp, "p52m%d" % mh),
+                             manifest=dict(MANIFEST, minHost=mh), dex=dex))
+            self.assertEqual(r.returncode, code, (mh, r.stderr))
+            if code:
+                self.assertIn("78", r.stderr)
+
+    def test_lan_media_permission_known(self):
+        r = self.run_cli("validate", make_pkg(os.path.join(self.tmp, "plan"),
+                         manifest=dict(MANIFEST, minHost=79, permissions=["lan-media"])))
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_network_source_hook_needs_host_53(self):
+        dex = fake_dex(b"Lcom/example/hello/HelloModule;"
+                       b"Lneel/nex/player/modules/host/NexModuleNetworkSource;")
+        for mh, code in ((78, 1), (79, 0)):
+            r = self.run_cli("validate", make_pkg(os.path.join(self.tmp, "p53n%d" % mh),
+                             manifest=dict(MANIFEST, minHost=mh), dex=dex))
+            self.assertEqual(r.returncode, code, (mh, r.stderr))
+            if code:
+                self.assertIn("79", r.stderr)
+
+    def test_53_lan_calls_need_min_host_79(self):
+        for name in (b"\x11lanStartDiscovery\x00", b"\x07lanList\x00", b"\x12refreshNetworkRows\x00"):
+            dex = fake_dex(b"Lcom/example/hello/HelloModule;" + name)
+            r = self.run_cli("validate", make_pkg(os.path.join(self.tmp, "p53c%d" % len(name)),
+                             manifest=dict(MANIFEST, minHost=78), dex=dex))
+            self.assertEqual(r.returncode, 1, (name, r.stderr))
+            self.assertIn("79", r.stderr)
+
+    def test_52_host_calls_and_types_need_min_host_78(self):
+        items = (b"\x10readMediaDetails\x00", b"\x12playerMediaDetails\x00",
+                 b"\x0eplayerNotifyAt\x00", b"\x0bplayerPause\x00", b"\x0aplayerPlay\x00",
+                 b"\x0fplayerIsPlaying\x00", b"\x0fplayerStepFrame\x00",
+                 b"Lneel/nex/player/modules/host/ModuleHost$MediaDetails;",
+                 b"Lneel/nex/player/modules/host/ModuleHost$Track;",
+                 b"Lneel/nex/player/modules/host/ModuleHost$DetailsCallback;",
+                 b"Lneel/nex/player/modules/host/ModuleHost$PositionAlarm;")
+        for i, item in enumerate(items):
+            dex = fake_dex(b"Lcom/example/hello/HelloModule;"
+                           b"Lneel/nex/player/modules/host/NexModule;" + item)
+            r = self.run_cli("validate", make_pkg(os.path.join(self.tmp, "p52c%d" % i),
+                             manifest=dict(MANIFEST, minHost=77), dex=dex))
+            self.assertEqual(r.returncode, 1, item)
+            self.assertIn("78", r.stderr)
+            r = self.run_cli("validate", make_pkg(os.path.join(self.tmp, "p52d%d" % i),
+                             manifest=dict(MANIFEST, minHost=78), dex=dex))
+            self.assertEqual(r.returncode, 0, (item, r.stderr))
+
+    def test_51_host_calls_need_min_host(self):
+        dex = fake_dex(b"Lcom/example/hello/HelloModule;"
+                       b"Lneel/nex/player/modules/host/NexModule;"
+                       b"\x0eplayerSetBrightness\x00")
+        r = self.run_cli("validate", make_pkg(os.path.join(self.tmp, "p51c"), dex=dex))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("minHost", r.stderr)
+
+    def test_51_app_update_permission_and_methods(self):
+        m = dict(MANIFEST, minHost=77, permissions=["app-update"])
+        self.assertEqual(nx.validate_manifest(m), [])
+        for name in (b"\x0cinstallAppUpdate\x00", b"\x0csetAttention\x00"):
+            dex = fake_dex(b"Lcom/example/hello/HelloModule;"
+                           b"Lneel/nex/player/modules/host/NexModule;" + name)
+            r = self.run_cli("validate", make_pkg(os.path.join(self.tmp, "pau%d" % len(name)), dex=dex))
+            self.assertEqual(r.returncode, 1, name)
+            self.assertIn("minHost", r.stderr)
+        dex = fake_dex(b"Lcom/example/hello/HelloModule;"
+                       b"Lneel/nex/player/modules/host/ModuleHost$AppEvents;")
+        r = self.run_cli("validate", make_pkg(os.path.join(self.tmp, "pae"), dex=dex))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("minHost", r.stderr)
+        ok = make_pkg(os.path.join(self.tmp, "pae77"),
+                      manifest=dict(MANIFEST, minHost=77, permissions=["app-update"]), dex=dex)
+        r = self.run_cli("validate", ok)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
 if __name__ == "__main__":
     unittest.main()

@@ -25,8 +25,10 @@ packages, and there is no TV module surface to target.
   - bottom-navigation Modules section (`attachModulesNav`,
     `modulesEnabled`);
   - one file item-menu entry (`itemMenuLabel`/`onItemMenu`) —
-    only the first installed module offering a label gets it,
-    so a module must work without it;
+    on 5.1 only the first installed module offering a label gets
+    it, so a module must work without it; from 5.2 every module's
+    row shows, and `NexModuleItemActions` adds rows with their own
+    icons, on SMB items too;
   - playback of a module-served stream in the host player
     (`playForMe`, optionally with secure-window/no-history);
   - host pickers: media files, a local/internal folder, and a
@@ -180,6 +182,15 @@ are downscaled by the host instead of refusing the theme;
 invalid images refuse the whole theme rather than applying
 half of it. Asset names are bare lowercase file names — no
 directories.
+
+## 5.2 timing limits
+
+- `readMediaDetails` gives up after 10 s; one read per module at
+  a time.
+- `playerNotifyAt` fires within about 50 ms (the host checks every
+  20 ms while an alarm is set and the file is playing).
+- `playerStepFrame` uses the video's frame rate, or 1/25 s when it
+  is unknown, and never steps into the last 250 ms of a file.
 
 ## Foreground-service limits
 

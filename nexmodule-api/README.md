@@ -14,13 +14,16 @@ the host copy is the source of truth.
 | File | Role |
 |---|---|
 | `src/main/java/neel/nex/player/modules/host/NexModule.java` | Entry-point interface every module implements |
-| `src/main/java/neel/nex/player/modules/host/ModuleHost.java` | Host services: palette/theme, slots, play-for-me, pickers, network state, foreground-service proxy, biometric |
+| `src/main/java/neel/nex/player/modules/host/ModuleHost.java` | Host services: palette/theme, slots, play-for-me, pickers, network state, foreground-service proxy, biometric; 5.1: feature switches, player calls and events |
+| `src/main/java/neel/nex/player/modules/host/NexModulePlayerControls.java` | 5.1 optional: player swipes and tool buttons |
+| `src/main/java/neel/nex/player/modules/host/NexModuleBrowser.java` | 5.1 optional: hide/label folder-listing entries |
+| `src/main/java/neel/nex/player/modules/host/NexModuleSettings.java` | 5.1 optional: settings page under the feature switches |
 
-Both files are byte-for-byte copies of the host files. Contract
+All files are byte-for-byte copies of the host files (5.1 parts need `"minHost": 77`). Contract
 v1 evolves **additively only** (`ModuleHost.CONTRACT_VERSION = 1`):
 new methods/nested types may appear, existing signatures never
 change, so an already-installed module keeps working on a newer
-host. When the host contract grows, re-copy these two files —
+host. When the host contract grows, re-copy these files —
 do not edit them here.
 
 ## Deliberately NOT included

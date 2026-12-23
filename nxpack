@@ -65,18 +65,95 @@ KNOWN_PERMISSIONS = {
     "biometric", "private-storage", "file-picker", "folder-picker",
     "image-picker", "play-for-me", "item-menu", "theme",
     "lan-server", "foreground-service", "network-state",
+    # NexPlayer 5.1 (host versionCode 77):
+    "player-controls", "player-events", "listing", "app-update",
+    # NexPlayer 5.2 (host versionCode 78):
+    "item-actions", "media-info",
+    # NexPlayer 5.3 (host versionCode 79):
+    "lan-media",
 }
-KNOWN_SLOTS = {"screen", "item-menu", "theme", "foreground-service"}
+KNOWN_SLOTS = {"screen", "item-menu", "theme", "foreground-service",
+               "player-controls", "listing", "settings", "item-actions"}
 KNOWN_FIELDS = {
     "id", "name", "version", "versionCode", "contract", "author",
     "entry", "description", "accent", "permissions", "slots", "signing",
+    "minHost", "features",
 }
+# NexPlayer 5.1 added to contract v1 without changing its number. A
+# module that uses any of it must declare "minHost": 77 so older hosts
+# refuse it cleanly instead of failing at the first call.
+HOST_51 = 77
+CONTRACT_51_TYPES = {
+    "neel.nex.player.modules.host.NexModulePlayerControls",
+    "neel.nex.player.modules.host.NexModuleBrowser",
+    "neel.nex.player.modules.host.NexModuleSettings",
+    "neel.nex.player.modules.host.NexModuleTrackActions",
+}
+HOST_51_METHODS = {
+    "featureEnabled", "registerFeatureEvents", "playerSetBrightness",
+    "playerBrightness", "playerShowChip", "playerSetInputLocked",
+    "playerInputLocked", "registerPlayerEvents", "playerSeek",
+    "playerPosition", "playerAddSubtitle", "playerShowLevel",
+    "setAttention", "installAppUpdate",
+}
+# 5.1 nested contract types (the ModuleHost entry already allows them;
+# listed here so their use requires minHost).
+CONTRACT_51_NESTED = {
+    "neel.nex.player.modules.host.ModuleHost$AppEvents",
+    "neel.nex.player.modules.host.ModuleHost$PlayerEvents",
+    "neel.nex.player.modules.host.ModuleHost$PlayerScreenEvents",
+    "neel.nex.player.modules.host.ModuleHost$FeatureEvents",
+}
+# NexPlayer 5.2 added more to contract v1: a module using any of it
+# must declare "minHost": 78.
+HOST_52 = 78
+CONTRACT_52_TYPES = {
+    "neel.nex.player.modules.host.NexModuleItemActions",
+    "neel.nex.player.modules.host.NexModuleMediaInfo",
+}
+HOST_52_METHODS = {
+    "readMediaDetails", "playerMediaDetails", "playerNotifyAt",
+    "playerPause", "playerPlay", "playerIsPlaying", "playerStepFrame",
+}
+CONTRACT_52_NESTED = {
+    "neel.nex.player.modules.host.ModuleHost$MediaDetails",
+    "neel.nex.player.modules.host.ModuleHost$Track",
+    "neel.nex.player.modules.host.ModuleHost$DetailsCallback",
+    "neel.nex.player.modules.host.ModuleHost$PositionAlarm",
+}
+# NexPlayer 5.3 added more to contract v1 (LAN media for network
+# sources such as DLNA): a module using any of it must declare
+# "minHost": 79.
+HOST_53 = 79
+CONTRACT_53_TYPES = {
+    "neel.nex.player.modules.host.NexModuleNetworkSource",
+}
+HOST_53_METHODS = {
+    "lanStartDiscovery", "lanList", "refreshNetworkRows",
+}
+CONTRACT_53_NESTED = {
+    "neel.nex.player.modules.host.ModuleHost$LanServer",
+    "neel.nex.player.modules.host.ModuleHost$LanDiscoveryListener",
+    "neel.nex.player.modules.host.ModuleHost$LanDiscovery",
+    "neel.nex.player.modules.host.ModuleHost$LanEntry",
+    "neel.nex.player.modules.host.ModuleHost$LanListCallback",
+    "neel.nex.player.modules.host.NexModuleNetworkSource$NetworkRow",
+}
+FEATURE_ID_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}\Z")
+MAX_FEATURES = 16
 # The only host types a module may reference. Everything else
 # under neel.nex.player (ModuleLoader, activities, SMB, player)
 # and org.videolan (libVLC) is a host internal.
 CONTRACT_TYPES = {
     "neel.nex.player.modules.host.ModuleHost",
     "neel.nex.player.modules.host.NexModule",
+    "neel.nex.player.modules.host.NexModulePlayerControls",
+    "neel.nex.player.modules.host.NexModuleBrowser",
+    "neel.nex.player.modules.host.NexModuleSettings",
+    "neel.nex.player.modules.host.NexModuleTrackActions",
+    "neel.nex.player.modules.host.NexModuleItemActions",
+    "neel.nex.player.modules.host.NexModuleMediaInfo",
+    "neel.nex.player.modules.host.NexModuleNetworkSource",
 }
 
 ID_RE = re.compile(r"[a-z0-9][a-z0-9._-]{1,63}\Z")
@@ -146,6 +223,32 @@ def validate_manifest(m):
         if bad:
             raise Fail("manifest.%s unknown value(s) %s; contract v1 allows: %s"
                        % (field, ", ".join(bad), ", ".join(sorted(known))))
+
+    min_host = m.get("minHost", 0)
+    if "minHost" in m and (not isinstance(min_host, int) or isinstance(min_host, bool)
+                           or min_host < 1):
+        raise Fail("manifest.minHost must be an integer >= 1 (NexPlayer versionCode)")
+    features = m.get("features", [])
+    if not isinstance(features, list):
+        raise Fail("manifest.features must be a list of {id, name, default} objects")
+    if len(features) > MAX_FEATURES:
+        raise Fail("manifest.features has more than %d entries" % MAX_FEATURES)
+    seen = set()
+    for f in features:
+        if not isinstance(f, dict):
+            raise Fail("manifest.features entries must be objects")
+        fid, fname = f.get("id"), f.get("name")
+        if not isinstance(fid, str) or not FEATURE_ID_RE.match(fid):
+            raise Fail("manifest.features id invalid %r ([a-z0-9_-], 1-32 chars)" % (fid,))
+        if fid in seen:
+            raise Fail("manifest.features id repeated: %s" % fid)
+        seen.add(fid)
+        if not isinstance(fname, str) or not fname.strip() or len(fname) > 64:
+            raise Fail("manifest.features %s needs a name (<= 64 chars)" % fid)
+        if "default" in f and not isinstance(f["default"], bool):
+            raise Fail("manifest.features %s default must be true or false" % fid)
+    if features and min_host < HOST_51:
+        raise Fail("manifest.features needs \"minHost\": %d (NexPlayer 5.1) or later" % HOST_51)
 
     signing = m.get("signing", 1)
     if signing not in (1, 2) or isinstance(signing, bool):
@@ -267,6 +370,56 @@ def scan_source(text, own, where):
             if cand in CONTRACT_TYPES or (own and cand.startswith(own)):
                 break
     return sorted(set(hits))
+
+
+def _contract_uses(dex, types, nested, methods):
+    used = set()
+    # 7: the shortest contract name is lanList (5.3).
+    for raw in re.findall(rb"[\x20-\x7e]{7,}", dex):
+        s = raw.decode("ascii")
+        for desc in re.findall(r"L([A-Za-z_$][\w$/]*);", s):
+            full = desc.replace("/", ".")
+            base = full.split("$")[0]
+            if base in types:
+                used.add(base.rsplit(".", 1)[1])
+            if full in nested:
+                used.add(full.rsplit(".", 1)[1])
+        if s in methods:
+            used.add(s)
+    return sorted(used)
+
+
+def needs_host_51(dex):
+    """Contract 5.1 types or host calls the dex uses, if any."""
+    return _contract_uses(dex, CONTRACT_51_TYPES, CONTRACT_51_NESTED, HOST_51_METHODS)
+
+
+def needs_host_52(dex):
+    """Contract 5.2 types or host calls the dex uses, if any."""
+    return _contract_uses(dex, CONTRACT_52_TYPES, CONTRACT_52_NESTED, HOST_52_METHODS)
+
+
+def needs_host_53(dex):
+    """Contract 5.3 types or host calls the dex uses, if any."""
+    return _contract_uses(dex, CONTRACT_53_TYPES, CONTRACT_53_NESTED, HOST_53_METHODS)
+
+
+def min_host_hits(manifest, dex):
+    hits = []
+    min_host = manifest.get("minHost", 0)
+    used = needs_host_51(dex)
+    if used and min_host < HOST_51:
+        hits.append("classes.dex uses NexPlayer 5.1 contract additions (%s): "
+                    "declare \"minHost\": %d in manifest.json" % (", ".join(used), HOST_51))
+    used = needs_host_52(dex)
+    if used and min_host < HOST_52:
+        hits.append("classes.dex uses NexPlayer 5.2 contract additions (%s): "
+                    "declare \"minHost\": %d in manifest.json" % (", ".join(used), HOST_52))
+    used = needs_host_53(dex)
+    if used and min_host < HOST_53:
+        hits.append("classes.dex uses NexPlayer 5.3 contract additions (%s): "
+                    "declare \"minHost\": %d in manifest.json" % (", ".join(used), HOST_53))
+    return hits
 
 
 def scan_dex(data, own):
@@ -586,6 +739,7 @@ def validate_entries(entries, require_signed):
         raise Fail("manifest requires signature v2 but signature-v2.bin is "
                    "missing — file was tampered with")
     hits = scan_dex(entries["classes.dex"], _own_prefix(manifest["entry"]))
+    hits += min_host_hits(manifest, entries["classes.dex"])
     if hits:
         raise Fail("\n".join(hits))
     return manifest, warnings, fp

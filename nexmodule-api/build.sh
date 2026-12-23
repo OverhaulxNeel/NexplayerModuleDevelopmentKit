@@ -20,7 +20,10 @@ rm -rf build
 mkdir -p build/classes build/libs
 "$JAVAC" -encoding UTF-8 -cp "$ANDROID_JAR" -d build/classes \
     src/main/java/neel/nex/player/modules/host/ModuleHost.java \
-    src/main/java/neel/nex/player/modules/host/NexModule.java
+    src/main/java/neel/nex/player/modules/host/NexModule.java \
+    src/main/java/neel/nex/player/modules/host/NexModulePlayerControls.java \
+    src/main/java/neel/nex/player/modules/host/NexModuleBrowser.java \
+    src/main/java/neel/nex/player/modules/host/NexModuleSettings.java
 "$JAR" --create --file build/libs/nexmodule-api.jar -C build/classes .
 echo "built build/libs/nexmodule-api.jar (android.jar: $ANDROID_JAR)"
 "$JAR" --list --file build/libs/nexmodule-api.jar

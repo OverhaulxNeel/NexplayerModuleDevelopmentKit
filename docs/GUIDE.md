@@ -40,6 +40,7 @@ behind those summaries.
 - [Manifest contract](#manifest-contract)
 - [Entry point: NexModule](#entry-point-nexmodule)
 - [Host slots: ModuleHost](#host-slots-modulehost)
+- [NexPlayer 5.1 additions (minHost 77)](#nexplayer-51-additions-minhost-77)
 - [Permissions: disclosure, not Android permissions](#permissions-disclosure-not-android-permissions)
 - [The optional `slots` manifest field](#the-optional-slots-manifest-field)
 - [Forbidden imports and rules](#forbidden-imports-and-rules)
@@ -468,6 +469,8 @@ from a clean state:
 | `accent` | Optional `#RRGGBB` tint for the card. Omit or leave empty for the host default. |
 | `permissions` | Array of strings from the [vocabulary below](#permissions-disclosure-not-android-permissions), no duplicates. Declare everything the module uses, nothing it does not. |
 | `slots` | Optional; see [the `slots` field](#the-optional-slots-manifest-field). Host v1 ignores it. |
+| `minHost` | Optional integer: the oldest NexPlayer `versionCode` the module needs. An older host refuses the install with "needs a newer NexPlayer". Required (`77` or more) when the module uses anything in [NexPlayer 5.1 additions](#nexplayer-51-additions-minhost-77); `nxpack` checks the dex for that. |
+| `features` | Optional (5.1, needs `minHost` 77): up to 16 `{"id", "name", "default"}` objects. The host shows one switch per feature and stores the choice; see [Feature switches](#feature-switches). Ids `[a-z0-9_-]`, 1–32 chars, unique; names ≤ 64 chars; `default` true or false (true when omitted). |
 
 Unknown fields are ignored by the current host reader and
 flagged as warnings by `nxpack validate`; do not rely on them.
@@ -489,7 +492,7 @@ no-op is fine where the module genuinely has nothing to do.
 | `onScreenResume()` / `onScreenPause()` | Screen lifecycle forwarding. Refresh state that may have changed while paused; stop screen-only work on pause. |
 | `onBackPressed()` | Return `true` if the module consumed Back (e.g. navigated up a folder); `false` lets the host leave the screen. |
 | `onActivityResult(requestCode, resultCode, data)` | Results of host pickers launched through `ModuleHost`. Match on the request code you passed; handle cancellation (`resultCode` not OK, `data` null) without crashing or half-applying state. |
-| `itemMenuLabel()` | Label for the file item-menu slot, or `null` for no menu entry. Only the first installed module offering a label gets the slot — design as if it may not be yours, and keep the feature reachable from your screen. |
+| `itemMenuLabel()` | Label for the file item-menu slot, or `null` for no menu entry. On NexPlayer 5.1 only the first installed module offering a label gets the slot; from 5.2 every module's row shows. Local items only, lock icon. For your own icon, SMB items or several rows, use `NexModuleItemActions` (5.2). |
 | `onItemMenu(activity, root, isDirectory, displayName, onDone)` | The user chose your item-menu entry for a file/folder. `root` is the file or folder, `displayName` its shown name. Call `onDone` when finished so the host can refresh — including on failure paths. |
 | `removalPrompt(activity)` | Delete confirmation text, or `null` for the generic prompt. A module holding user data must explain what happens to it (deleted, restored, or kept for reinstall). |
 | `onRemove(activity, progress, errorOut)` | Delete hook, run on a background thread before the `.nx` is removed. Report progress through `progress`, put a human reason in `errorOut[0]` on failure, and return `{ok, failed}` counts; any failure keeps the module installed and its data untouched. See [Delete](#install-update-and-delete-lifecycle). |
@@ -645,6 +648,209 @@ are part of the contract and may be referenced freely.
 `ModuleHost.CONTRACT_VERSION` is `1`. Nothing else under
 `neel.nex.player.*` is contract.
 
+## NexPlayer 5.1 additions (minHost 77)
+
+NexPlayer 5.1.0 (`versionCode` 77) added to contract v1 without
+changing its number; the host refuses any contract number but its
+own, so a bump would lock out every installed module. Instead, a
+module that uses anything below declares `"minHost": 77`: older
+hosts then refuse it with a clear message rather than crashing at
+the first call. `nxpack validate` fails a package whose dex uses
+these types or calls without it.
+
+### Feature switches
+
+Declare `features` in the manifest. The host shows a **Features**
+pill on the module's card (labelled **Settings** if the module
+also has a settings page) that opens one switch per feature, and
+stores the state itself; it is wiped when the module is deleted.
+
+| Call | Purpose |
+|---|---|
+| `featureEnabled(Context, featureId)` | Whether the user has it on. An id the manifest doesn't declare is always off. |
+| `registerFeatureEvents(FeatureEvents)` | Hear `onFeatureToggled(id, on)` on the main thread; `null` unregisters. |
+
+Every host slot below names a feature, and the host only calls
+it while that feature is on, so a module can't bypass the switch.
+
+### Player controls: `NexModulePlayerControls` (permission `player-controls`)
+
+Optional interface on the entry class (extends `NexModule`). The
+host ignores it unless the manifest declares `player-controls`.
+
+| Method | Purpose |
+|---|---|
+| `playerDragFeature(side)` | Feature id gating one-finger vertical swipes on `SIDE_LEFT` / `SIDE_RIGHT` of the video, or `null`. |
+| `onPlayerDrag(player, side, phase, fraction)` | `PHASE_START` / `PHASE_MOVE` / `PHASE_END`; `fraction` = upward travel since touch-down in video heights (−1..1). Swipes start more than 48 dp from the screen edges, must be more vertical than horizontal, and never fire while the player is locked or pinching. |
+| `playerToolButtons()` | Up to 3 `ToolButton(id, label, iconAsset, featureId[, replaces])`. With `replaces` set to `TOOL_LOCK`, `TOOL_ASPECT`, `TOOL_SPEED`, `TOOL_SLEEP` or `TOOL_ROTATE`, the button takes that player button's exact place and hides it while the feature is on; with `iconAsset` null it wears the player's own icon. The first module to claim a player button gets it; a button naming an unknown or taken one is not shown. Other buttons go after the player's own and need an icon: a signed `assets/` PNG, white glyph, tinted by the host. |
+| `onToolButton(player, id)` | A button was tapped. |
+
+Host calls for the player (`false`/`-1` anywhere but the player):
+`playerSetBrightness(player, 0..1 or <0 = system)` changes only
+the player window, never the system setting; `playerBrightness`;
+`playerShowChip(player, text)`; `playerShowLevel(player, LEVEL_BRIGHTNESS or
+LEVEL_VOLUME, 0..1)` shows a small bar that fills from the bottom,
+with the icon and percentage (brightness on the left edge, volume on
+the right) and hides itself shortly after the last call;
+`playerSetInputLocked` /
+`playerInputLocked`. Volume needs no host call:
+`AudioManager.STREAM_MUSIC` from the module.
+
+### Player events (permission `player-events`)
+
+`registerPlayerEvents(PlayerEvents)` returns false unless the
+manifest declares `player-events`. `onStart(uri, title, durationMs)`,
+`onPosition(posMs)` (at most once a second), `onStop(posMs,
+completed)`. URIs never carry a login, query or fragment: an SMB
+file arrives as `smb://host/share/path`. Also `playerSeek(player,
+ms)`, `playerPosition(player)` and `playerAddSubtitle(player,
+file, select)` for a `.srt/.ass/.ssa/.vtt/.sub` file of at most
+5 MiB that the module wrote to its private storage (a file outside
+`Context.getFilesDir()` is refused).
+
+If the object you register also implements
+`ModuleHost.PlayerScreenEvents`, the host calls
+`onPlayerScreenStart(player, uri, title)` right after `onStart`,
+with the player activity, so the module can call the player
+methods above as a file starts (for example to re-attach a
+subtitle it saved for that file).
+
+### Subtitle panel rows: `NexModuleTrackActions`
+
+Needs the `player-controls` permission. `subtitleActions()` returns
+rows (`TrackAction(id, label, featureId)`) shown under the subtitle
+tracks of the player's Audio & Subtitles panel, each only while its
+feature is on. Ids match `[a-z0-9_-]{1,32}`; labels show up to 40
+characters. A tap closes the panel, then calls
+`onTrackAction(player, id)` on the main thread. Phones only.
+
+### Folder listings: `NexModuleBrowser` (permission `listing`)
+
+The host ignores the interface unless the manifest declares
+`listing`. `browserFeature()` gates it; `hideFromListing(uris)` and
+`listingBadges(uris)` run once per folder listing on a background
+thread with login-free URIs. A module can only hide or label
+listed entries, never add one; badges show up to 12 characters,
+and the host's own Up next / Resume / Watched badges win. Keep it
+fast: the listing waits.
+
+### Settings page: `NexModuleSettings`
+
+`createSettings(activity)` returns a view shown under the
+module's feature switches, from its card on the Modules page.
+
+
+## NexPlayer 5.2 additions (minHost 78)
+
+NexPlayer 5.2.0 (`versionCode` 78) adds more to contract v1, the same
+way as 5.1: a module that uses anything below declares
+`"minHost": 78`, and `nxpack validate` fails a package whose dex uses
+these types or calls without it.
+
+### File menu rows: `NexModuleItemActions` (permission `item-actions`)
+
+The host ignores the interface unless the manifest declares
+`item-actions`. `itemActions()` returns rows
+(`ItemAction(id, label, iconAsset, featureId, files, folders)`) for
+the ⋮ menu of files and folders — local, USB and SMB — each only while
+its feature is on. Ids match `[a-z0-9_-]{1,32}`. `iconAsset` is a
+signed `assets/` PNG (white glyph; the host tints it), or `null` for
+the generic module icon. Rows go after the host's own, before
+Details. A tap calls `onItemAction(activity, id, uri, isDirectory,
+displayName, onDone)` on the main thread; `uri` is a local absolute
+path or `smb://host/share/path` with no login, query or fragment.
+
+### File details: `readMediaDetails` (permission `media-info`)
+
+`readMediaDetails(context, uri, callback)` reads a file without
+playing it: a local absolute path, or a login-free `smb://` URI on a
+server NexPlayer already knows (the host adds the login; your module
+never sees it). `content://`, http and anything else is refused with
+"Can't read this file". The read runs off the main thread and gives
+up after 10 s ("Took too long to read this file"); the callback comes
+on the main thread with exactly one of `MediaDetails` or an error.
+One read at a time per module: a newer call replaces an unfinished
+one, whose callback never comes. `playerMediaDetails(player)` returns
+the playing file's details without a new read.
+
+`MediaDetails`: `container` (file extension, upper-case, or ""),
+`durationMs`, `sizeBytes`, `bitrate` (bits/s; 0 = unknown) and
+`tracks`. Each `Track` has `kind` (`video`, `audio`, `subtitle`),
+`codec`, `language`, `description`, `profile`, `level`, `bitrate`;
+video adds `width`, `height`, `frameRateNum/Den`, `sarNum/Den`,
+`orientation`; audio adds `channels`, `sampleRate`. There is no HDR
+field: libVLC 3 doesn't report it.
+
+### Details part and Video information: `NexModuleMediaInfo` (permission `media-info`)
+
+An optional interface for the module object. The first installed
+module that implements it, declares `media-info` and has the place's
+feature on serves that place:
+
+- `detailsFeature()` / `createDetailsView(activity, uri, displayName)`:
+  your view goes under the rows of the file Details screen, for video
+  and audio files (local, USB and SMB; `uri` has no login, query or
+  fragment). Return `null` to add nothing; read slowly off the main
+  thread and fill the view later.
+- `videoInfoFeature()` / `onVideoInfo(player)`: the player's
+  ⋯ → Video information was tapped. Return `true` when you showed
+  something; `false` shows the host's own dialog.
+
+Without such a module, or when your code throws, both places are the
+host's own.
+
+### Network rows and LAN media: `NexModuleNetworkSource` (permission `lan-media`, 5.3)
+
+Needs `"minHost": 79`. A module that implements it, declares
+`lan-media` and has its feature on adds rows to the Network list,
+after the saved SMB servers:
+
+- `networkFeature()`: the feature that switches your rows.
+- `onNetworkVisible(context, visible)`: the Network list came on
+  screen or left it. Start and stop searching here, nowhere else.
+- `networkRows(context)`: your rows now (`NetworkRow(id, title,
+  subtitle, folderUri)`). Called on the main thread when the list
+  loads: no I/O. Call `host.refreshNetworkRows()` when they change.
+- `listFolder(context, folderUri, callback)`: the user opened a row
+  or one of your folders. Answer with `LanEntry` items (kind
+  `folder`, `video`, `audio`), or an error text. The host shows them
+  in its own browser, read-only: no copy, move, delete or rename;
+  files play by their URI.
+- `onForgetRow(context, rowId)`: the user long-pressed a row and
+  chose Forget.
+
+The host does the networking, with libVLC, so your module needs no
+HTTP code:
+
+- `host.lanStartDiscovery(context, listener)` finds UPnP / DLNA
+  media servers (`LanServer(id, name, uri)`, the id is the server's
+  UDN). Servers already found are replayed to a new listener. Call
+  `stop()` on the handle when Network leaves the screen.
+- `host.lanList(context, uri, callback)` lists one UPnP folder
+  (15 s timeout, callback on the main thread). Only `upnp://` or
+  `http://` links to a private or link-local IP address are allowed.
+
+Without `lan-media` discovery does nothing and `lanList` answers
+"Not allowed".
+
+### Position alarm: `playerNotifyAt` (permission `player-events`)
+
+`playerNotifyAt(player, posMs, alarm)` calls `alarm.onReached(player,
+posMs)` once, within about 50 ms, when playback reaches `posMs` going
+forward. A seek past the point doesn't fire it; it stays set until
+playback reaches it, the file ends or another file starts. One alarm
+per module (a new call replaces it, `null` clears it). For an A-B
+loop, seek to A inside the callback and set the alarm again.
+
+### Playback calls (permission `player-controls`)
+
+`playerPause(player)`, `playerPlay(player)` (through the player's own
+play button, so its icon and resume point stay right),
+`playerIsPlaying(player)`, and `playerStepFrame(player, +1 | -1)`:
+pause, then show the next or previous frame (one frame duration from
+the video's frame rate, 1/25 s if unknown; it can take a moment on
+files with few keyframes). Returns the new position, or -1.
+
 
 ## Permissions: disclosure, not Android permissions
 
@@ -695,6 +901,12 @@ vocabulary (unknown strings fail `nxpack validate`):
 | `network-state` | reads Wi-Fi LAN state | `networkState` |
 | `lan-server` | listens for connections on the local network | module sockets + service proxy |
 | `theme` | applies an app-wide theme | `applyModuleTheme` / `applyUserTheme*` |
+| `player-controls` | adds swipes, tool buttons, brightness or lock to the video player (5.1; required: the host ignores the interface without it) | `NexModulePlayerControls` |
+| `player-events` | is told what plays and where (5.1; required: the host refuses the listener without it) | `registerPlayerEvents` |
+| `listing` | sees and hides or labels entries in folder listings (5.1; required: the host ignores the interface without it) | `NexModuleBrowser` |
+| `item-actions` | adds rows to the file and folder ⋮ menu and sees the path of items it is used on (5.2; required: the host ignores the interface without it) | `NexModuleItemActions` |
+| `media-info` | reads the tracks and details of files, and may add a part to Details and take over the player's Video information (5.2; required) | `readMediaDetails` / `playerMediaDetails` / `NexModuleMediaInfo` |
+| `lan-media` | finds media servers on the Wi-Fi and lists their folders, and may add rows to the Network list (5.3; required) | `lanStartDiscovery` / `lanList` / `NexModuleNetworkSource` |
 
 Notes on individual strings:
 
@@ -720,8 +932,9 @@ Notes on individual strings:
 ## The optional `slots` manifest field
 
 `slots` is an optional manifest array naming the host surfaces
-a module claims, from `screen`, `item-menu`, `theme` and
-`foreground-service`. Host v1 ignores the field — claiming a
+a module claims, from `screen`, `item-menu`, `theme`,
+`foreground-service`, and (5.1) `player-controls`, `listing` and
+`settings`. Host v1 ignores the field — claiming a
 slot there reserves nothing, and the item-menu slot still goes
 to the first installed module offering a label — but
 `nxpack validate` checks the vocabulary when the field is
@@ -952,6 +1165,21 @@ different bytes under an existing version. A re-signed or
 rebuilt file with the same version but different bytes breaks
 the checksum story and confuses update testing.
 
+
+## App start, attention dot, self-update (5.1)
+
+Needs `"minHost": 77`.
+
+- **`ModuleHost.AppEvents`**: let your `NexModule` class implement it. `onAppStart(Context app)`
+  - is called each time NexPlayer's Home or launcher screen is created, and only while Modules are on, so it can come several times a day (keep your own once-a-day and in-flight guard);
+  - runs on the main thread: start your own thread for network or disk work;
+  - needs no permission.
+- **`host.setAttention(context, on)`** shows a red dot on the Modules tab and on your module's card. Use it for something the user should act on, such as an update waiting. It's cleared when your module is deleted.
+- **`host.installAppUpdate(activity, apk)`** hands an update of **NexPlayer itself** to Android's installer.
+  - It needs `"app-update"` in `permissions`.
+  - The file must sit in `new File(context.getFilesDir(), "updates")`.
+  - It must be NexPlayer's own package, signed with NexPlayer's own key. Anything else is refused.
+  - Returns `null` once the installer opens, otherwise a plain-words reason to show the user.
 
 ## Install, update and delete lifecycle
 
